@@ -149,9 +149,14 @@ export default function TrafficPage() {
   const [respMinQ, setRespMinQ] = React.useState("");
   const [respMax, setRespMax] = React.useState("");
   const [respMaxQ, setRespMaxQ] = React.useState("");
+  const [advancedOpen, setAdvancedOpen] = React.useState(false);
   const [sort, setSort] = useStoredSortPreference<SortField>(SORT_STORAGE_KEY, SORT_FIELDS, "ts", "desc");
 
   const [traffic, setTraffic] = React.useState<TrafficResp | null>(null);
+  const [trafficLoaded, setTrafficLoaded] = React.useState(false);
+  const [trafficLoading, setTrafficLoading] = React.useState(true);
+  const [trafficError, setTrafficError] = React.useState<string | null>(null);
+  const [trafficUpdatedAt, setTrafficUpdatedAt] = React.useState<number | null>(null);
   const [selected, setSelected] = React.useState<TrafficExchange | null>(null);
   const [detail, setDetail] = React.useState<TrafficDetail | null>(null);
   const [detailLoading, setDetailLoading] = React.useState(false);
@@ -228,6 +233,8 @@ export default function TrafficPage() {
   React.useEffect(() => {
     let alive = true;
     const load = () => {
+      setTrafficLoading(true);
+      setTrafficError(null);
       api
         .traffic(page, size, hostQ, method, queryQ, {
           body: bodyQ,
@@ -241,10 +248,17 @@ export default function TrafficPage() {
           company: companyId,
         })
         .then((r) => {
-          if (alive) setTraffic(r);
+          if (alive) {
+            setTraffic(r);
+            setTrafficLoaded(true);
+            setTrafficUpdatedAt(Date.now());
+          }
         })
-        .catch(() => {
-          // Keep the last successful snapshot during transient refresh failures.
+        .catch((error) => {
+          if (alive) setTrafficError((error as Error).message);
+        })
+        .finally(() => {
+          if (alive) setTrafficLoading(false);
         });
       api
         .trafficHosts()
@@ -342,7 +356,11 @@ export default function TrafficPage() {
       })
       .catch((e) => {
         // Keep the confirmation open so the user can retry a failed deletion.
-        if (mode === "all") toast.error(t("Purge failed: {error}", { error: (e as Error).message }));
+        toast.error(
+          mode === "all"
+            ? t("Purge failed: {error}", { error: (e as Error).message })
+            : t("Delete failed: {error}", { error: (e as Error).message }),
+        );
       })
       .finally(() => setDeleting(false));
   };
@@ -462,7 +480,7 @@ export default function TrafficPage() {
   const rangeEnd = page * size + exchanges.length;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4">
+    <div className="flex min-h-0 flex-1 flex-col gap-4" aria-busy={trafficLoading}>
       <div className="flex items-center justify-between gap-4">
         <div>
           <h1 className="text-xl font-semibold tracking-tight">{t("Traffic")}</h1>
@@ -478,11 +496,19 @@ export default function TrafficPage() {
             )}
           >
             <RadioTowerIcon className="size-3.5" />
-            {traffic?.enabled ? t("Recording") : t("Disabled")}
+            {!trafficLoaded && trafficLoading
+              ? t("Loading…")
+              : traffic
+                ? traffic.enabled
+                  ? t("Recording")
+                  : t("Disabled")
+                : "—"}
           </span>
           {traffic?.proxy && <span className="font-mono text-xs text-muted-foreground">{traffic.proxy}</span>}
           <span className="text-xs text-muted-foreground tabular-nums">
-            {t("{count} records", { count: traffic?.count ?? 0 })}
+            {trafficLoaded && traffic
+              ? t("{count} records", { count: traffic.count ?? traffic.total ?? traffic.exchanges?.length ?? 0 })
+              : "—"}
           </span>
           <input
             ref={harInputRef}
@@ -513,6 +539,27 @@ export default function TrafficPage() {
           </Button>
         </div>
       </div>
+
+      {trafficError ? (
+        <Alert variant={trafficLoaded ? "default" : "destructive"}>
+          <AlertDescription className="flex flex-wrap items-center gap-2">
+            <span className="min-w-0 flex-1">
+              {t("Failed to load: {error}", { error: trafficError })}
+              {trafficLoaded && trafficUpdatedAt ? (
+                <time className="text-muted-foreground ml-2 text-xs" dateTime={new Date(trafficUpdatedAt).toISOString()}>
+                  {new Date(trafficUpdatedAt).toLocaleTimeString(intlLocale, {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })}
+                </time>
+              ) : null}
+            </span>
+            <Button size="sm" variant="outline" onClick={() => setReloadTick((tick) => tick + 1)}>
+              {t("Retry")}
+            </Button>
+          </AlertDescription>
+        </Alert>
+      ) : null}
 
       <Tabs
         value={viewTab}
@@ -572,13 +619,21 @@ export default function TrafficPage() {
 
       {/* Toolbar */}
       <div className="flex flex-wrap items-center gap-2">
+        <div className="relative w-48">
+          <Input
+            aria-label={t("Host")}
+            placeholder={t("Host")}
+            value={host}
+            onChange={(e) => setHost(e.target.value)}
+            className="h-8"
+          />
+        </div>
         <Popover open={pickerOpen} onOpenChange={setPickerOpen}>
           <PopoverTrigger asChild>
             <Button variant="outline" size="sm" className="h-8">
               <ListChecksIcon className="size-3.5" />
-              {selectedHosts.length > 0
-                ? t("Select targets ({count})", { count: selectedHosts.length })
-                : t("Select targets…")}
+              {t("Batch delete by target")}
+              {selectedHosts.length > 0 ? ` (${selectedHosts.length})` : null}
             </Button>
           </PopoverTrigger>
           <PopoverContent
@@ -649,7 +704,7 @@ export default function TrafficPage() {
                 ))
               )}
             </div>
-            <div className="border-t p-2">
+            <div className="grid gap-2 border-t p-2">
               <Button
                 variant="destructive"
                 size="sm"
@@ -662,36 +717,36 @@ export default function TrafficPage() {
               >
                 {t("Delete selected ({count})", { count: selectedHosts.length })}
               </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={!hostQ || deleting}
+                title={hostQ ? undefined : t("Select a target on the left or enter a host first")}
+                onClick={() => {
+                  setDeleteMode("filter");
+                  setPickerOpen(false);
+                }}
+              >
+                <Trash2Icon className="size-3.5" />
+                {t("Delete this target")}
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                disabled={!traffic?.count || deleting}
+                title={traffic?.count ? t("Delete all traffic and compact storage") : t("No traffic records yet")}
+                onClick={() => {
+                  setDeleteMode("all");
+                  setPickerOpen(false);
+                }}
+              >
+                <EraserIcon className="size-3.5" />
+                {t("Purge all")}
+              </Button>
             </div>
           </PopoverContent>
         </Popover>
-        <div className="relative w-48">
-          <Input placeholder="host…" value={host} onChange={(e) => setHost(e.target.value)} className="h-8" />
-        </div>
-        <Button
-          variant="destructive"
-          size="sm"
-          className="h-8"
-          disabled={!hostQ || deleting}
-          title={hostQ ? undefined : t("Select a target on the left or enter a host first")}
-          onClick={() => setDeleteMode("filter")}
-        >
-          <Trash2Icon className="size-3.5" />
-          {t("Delete this target")}
-        </Button>
-        {/* Outline rather than a second destructive button: this one ignores every
-            filter, so it must not look one mis-click away from "Delete this target". */}
-        <Button
-          variant="outline"
-          size="sm"
-          className="h-8 text-destructive hover:bg-destructive/10 hover:text-destructive"
-          disabled={!traffic?.count || deleting}
-          title={traffic?.count ? t("Delete all traffic and compact storage") : t("No traffic records yet")}
-          onClick={() => setDeleteMode("all")}
-        >
-          <EraserIcon className="size-3.5" />
-          {t("Purge all")}
-        </Button>
         <div className="relative max-w-sm flex-1">
           <SearchIcon className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
@@ -736,6 +791,7 @@ export default function TrafficPage() {
             size="icon"
             className="size-8"
             disabled={page <= 0}
+            aria-label={t("Previous page")}
             onClick={() => setPage((p) => Math.max(0, p - 1))}
           >
             <ChevronLeftIcon />
@@ -748,6 +804,7 @@ export default function TrafficPage() {
             size="icon"
             className="size-8"
             disabled={page + 1 >= pageCount}
+            aria-label={t("Next page")}
             onClick={() => setPage((p) => Math.min(pageCount - 1, p + 1))}
           >
             <ChevronRightIcon />
@@ -755,9 +812,28 @@ export default function TrafficPage() {
         </div>
       </div>
 
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          aria-expanded={advancedOpen}
+          onClick={() => setAdvancedOpen((open) => !open)}
+        >
+          {t("Advanced filters")}
+          {hasAdvancedFilter ? <Badge variant="secondary">{t("Active")}</Badge> : null}
+        </Button>
+        {hasAdvancedFilter ? (
+          <Button variant="ghost" size="sm" className="h-8" onClick={resetAdvancedFilters}>
+            <FilterXIcon className="size-3.5" />
+            {t("Clear filters")}
+          </Button>
+        ) : null}
+      </div>
+
       {/* Advanced filters (issue #177): narrow 660k+ exchanges down to the one packet. */}
+      {advancedOpen ? (
       <div className="flex flex-wrap items-center gap-2 rounded-md border bg-muted/30 px-2 py-1.5">
-        <span className="pl-1 text-xs font-medium text-muted-foreground">{t("Advanced filters")}</span>
         <div className="relative w-56">
           <Input
             placeholder={t("Response content (body keyword, ≥3 chars)")}
@@ -817,13 +893,8 @@ export default function TrafficPage() {
             className="h-8 w-24"
           />
         </div>
-        {hasAdvancedFilter ? (
-          <Button variant="ghost" size="sm" className="h-8" onClick={resetAdvancedFilters}>
-            <FilterXIcon className="size-3.5" />
-            {t("Clear filters")}
-          </Button>
-        ) : null}
       </div>
+      ) : null}
 
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-sm text-muted-foreground">
@@ -944,7 +1015,11 @@ export default function TrafficPage() {
                 {exchanges.length === 0 && (
                   <TableRow>
                     <TableCell colSpan={8} className="py-12 text-center text-sm text-muted-foreground">
-                      {traffic === null ? t("Loading…") : t("No matching traffic.")}
+                      {!trafficLoaded && trafficLoading
+                        ? t("Loading…")
+                        : trafficError && !trafficLoaded
+                          ? t("Failed to load: {error}", { error: trafficError })
+                          : t("No matching traffic.")}
                     </TableCell>
                   </TableRow>
                 )}

@@ -159,7 +159,7 @@ function FindingDetailInner() {
         <div className="flex flex-wrap items-center gap-2">
           <SidebarTrigger className="-ml-1" />
           <Button asChild variant="ghost" size="icon" className="size-7">
-            <Link href="/function/findings">
+            <Link href="/function/findings" aria-label={t("Back to findings")}>
               <ArrowLeftIcon />
             </Link>
           </Button>

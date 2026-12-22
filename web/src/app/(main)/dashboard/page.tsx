@@ -8,8 +8,10 @@ import {
   ActivityIcon,
   ArrowUpRightIcon,
   BugIcon,
+  CircleAlertIcon,
   ClockIcon,
   NetworkIcon,
+  PlusIcon,
   ShieldCheckIcon,
   TargetIcon,
   ZapIcon,
@@ -18,15 +20,19 @@ import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 
 import { StatusBadge } from "@/components/status-badge";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { type ChartConfig, ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart";
 import { Progress } from "@/components/ui/progress";
+import { t } from "@/i18n";
 import { api } from "@/lib/api";
+import { setVisibleInterval } from "@/lib/polling";
 import type {
   Activity,
   Agent,
   ConvTokenSummary,
   Finding,
+  FindingStats,
   InterceptPending,
   LLMProfile,
   MCPServer,
@@ -40,8 +46,6 @@ import type {
   UsageStats,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { t } from "@/i18n";
-import { setVisibleInterval } from "@/lib/polling";
 import { useActiveCompany } from "@/stores/company/company-store";
 
 // ── chart constants ───────────────────────────────────────────────────────────
@@ -104,6 +108,22 @@ function statusBg(code: number): string {
   return "bg-red-400";
 }
 
+type DashboardSourceState = {
+  loading: boolean;
+  error: string | null;
+  lastSuccess: number | null;
+};
+
+const INITIAL_SOURCE_STATE: DashboardSourceState = {
+  loading: true,
+  error: null,
+  lastSuccess: null,
+};
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 // ── sub-components ────────────────────────────────────────────────────────────
 
 function LiveDot({ className }: { className?: string }) {
@@ -139,6 +159,7 @@ export default function DashboardPage() {
   // data state
   const [tasks, setTasks] = React.useState<Task[]>([]);
   const [findings, setFindings] = React.useState<Finding[]>([]);
+  const [findingStats, setFindingStats] = React.useState<FindingStats | null>(null);
   const [stats, setStats] = React.useState<Stats | null>(null);
   const [settings, setSettings] = React.useState<Settings | null>(null);
   const [pending, setPending] = React.useState<InterceptPending[]>([]);
@@ -148,11 +169,16 @@ export default function DashboardPage() {
   const [usageStats, setUsageStats] = React.useState<UsageStats | null>(null);
   const [assetCounts, setAssetCounts] = React.useState<Record<string, number>>({});
   const [traffic, setTraffic] = React.useState<TrafficExchange[]>([]);
+  const [trafficTotal, setTrafficTotal] = React.useState(0);
   const [agents, setAgents] = React.useState<Agent[]>([]);
   const [mcpServers, setMcpServers] = React.useState<MCPServer[]>([]);
   const [skills, setSkills] = React.useState<SkillItem[]>([]);
   const [tools, setTools] = React.useState<Tool[]>([]);
   const [llmProfiles, setLLMProfiles] = React.useState<LLMProfile[]>([]);
+  const [tasksSource, setTasksSource] = React.useState<DashboardSourceState>(INITIAL_SOURCE_STATE);
+  const [statusSource, setStatusSource] = React.useState<DashboardSourceState>(INITIAL_SOURCE_STATE);
+  const retryTasksRef = React.useRef<() => void>(() => undefined);
+  const retryStatusRef = React.useRef<() => void>(() => undefined);
 
   // The task list is the most expensive dashboard source. Poll it independently
   // so a large history cannot hold back every other dashboard panel.
@@ -163,6 +189,7 @@ export default function DashboardPage() {
     const load = async () => {
       if (loading) return;
       loading = true;
+      setTasksSource((current) => ({ ...current, loading: true }));
       try {
         const tr = await api.tasks();
         if (!alive) return;
@@ -171,16 +198,20 @@ export default function DashboardPage() {
           signature = nextSignature;
           setTasks(tr.tasks);
         }
-      } catch {
-        /* transient errors — next poll retries */
+        setTasksSource({ loading: false, error: null, lastSuccess: Date.now() });
+      } catch (error) {
+        if (!alive) return;
+        setTasksSource((current) => ({ ...current, loading: false, error: errorMessage(error) }));
       } finally {
         loading = false;
       }
     };
+    retryTasksRef.current = () => void load();
     void load();
     const stopPolling = setVisibleInterval(load, 5000);
     return () => {
       alive = false;
+      retryTasksRef.current = () => undefined;
       stopPolling();
     };
   }, []);
@@ -192,9 +223,11 @@ export default function DashboardPage() {
     const load = async () => {
       if (loading) return;
       loading = true;
+      setStatusSource((current) => ({ ...current, loading: true }));
       try {
-        const [findings, stats, settings, pending, activity, tokens, conversationTokens] = await Promise.all([
+        const [findings, findingSummary, stats, settings, pending, activity, tokens, conversationTokens] = await Promise.all([
           api.findings(undefined, company),
+          api.findingStats(company),
           api.stats(),
           api.settings(),
           api.interceptPending(),
@@ -204,22 +237,27 @@ export default function DashboardPage() {
         ]);
         if (!alive) return;
         setFindings(findings);
+        setFindingStats(findingSummary);
         setStats(stats);
         setSettings(settings);
         setPending(pending);
         setActivity(activity.items);
         setTokens(tokens.total ?? null);
         setConvTokens(conversationTokens);
-      } catch {
-        // Preserve stale data and retry on the next interval.
+        setStatusSource({ loading: false, error: null, lastSuccess: Date.now() });
+      } catch (error) {
+        if (!alive) return;
+        setStatusSource((current) => ({ ...current, loading: false, error: errorMessage(error) }));
       } finally {
         loading = false;
       }
     };
+    retryStatusRef.current = () => void load();
     void load();
     const stopPolling = setVisibleInterval(load, 5000);
     return () => {
       alive = false;
+      retryStatusRef.current = () => undefined;
       stopPolling();
     };
   }, [company]);
@@ -241,6 +279,7 @@ export default function DashboardPage() {
         ]);
         if (!alive) return;
         setTraffic(traf.exchanges ?? []);
+        setTrafficTotal(traf.total ?? traf.count ?? traf.exchanges?.length ?? 0);
         setAssetCounts(counts ?? {});
         setAgents(agentList);
         setMcpServers(mcpList);
@@ -268,13 +307,31 @@ export default function DashboardPage() {
     return m;
   }, [tasks]);
 
-  const findingsBySev = React.useMemo(() => {
-    const m = { critical: 0, high: 0, medium: 0, low: 0 };
-    for (const f of findings) {
-      if (f.severity in m) m[f.severity as keyof typeof m]++;
-    }
-    return m;
-  }, [findings]);
+  const findingsBySev = {
+    critical: findingStats?.critical ?? 0,
+    high: findingStats?.high ?? 0,
+    medium: findingStats?.medium ?? 0,
+    low: findingStats?.low ?? 0,
+  };
+
+  const tasksNeedingAttention = React.useMemo(
+    () =>
+      tasks.filter((task) => task.status === "failed" || task.status === "timeout" || task.engine_mode === "stalled"),
+    [tasks],
+  );
+
+  const findingsNeedingReview = findingStats?.pending ?? 0;
+
+  const currentTask = React.useMemo(
+    () =>
+      tasks
+        .filter((task) => task.status === "running")
+        .sort(
+          (left, right) =>
+            (right.last_activity_unix ?? right.created_unix ?? 0) - (left.last_activity_unix ?? left.created_unix ?? 0),
+        )[0],
+    [tasks],
+  );
 
   const sortedTasks = React.useMemo(
     () =>
@@ -329,6 +386,18 @@ export default function DashboardPage() {
   const activeProfile = llmProfiles.find((p) => p.is_default);
   const enabledTools = tools.filter((t) => t.enabled);
   const pendingCount = pending.length;
+  const attentionReady = tasksSource.lastSuccess !== null && statusSource.lastSuccess !== null;
+  const attentionLoading = tasksSource.loading || statusSource.loading;
+  const attentionError = tasksSource.error ?? statusSource.error;
+  const attentionLastSuccess = attentionReady
+    ? Math.min(
+        tasksSource.lastSuccess ?? Number.POSITIVE_INFINITY,
+        statusSource.lastSuccess ?? Number.POSITIVE_INFINITY,
+      )
+    : null;
+  let attentionStatus = t("Loading…");
+  if (attentionReady) attentionStatus = t("System status");
+  if (attentionError) attentionStatus = t("Refresh failed: {error}", { error: attentionError });
 
   // ── token stats per LLM profile ──────────────────────────────────────────
   // tasks whose llm_profile_id is null/undefined used the active default profile
@@ -507,6 +576,96 @@ export default function DashboardPage() {
         </div>
       </div>
 
+      <Card className="overflow-hidden border-primary/20 bg-muted/20 p-0" aria-busy={attentionLoading}>
+        <div className="flex flex-col gap-4 p-4 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <div className="flex items-center gap-2">
+              <CircleAlertIcon className="size-4 text-amber-500" />
+              <h2 className="font-semibold">{t("Needs attention")}</h2>
+            </div>
+            <p
+              className={cn("mt-1 text-xs", attentionError ? "text-destructive" : "text-muted-foreground")}
+              aria-live="polite"
+            >
+              {attentionStatus}
+              {attentionLastSuccess !== null && (
+                <> · {t("Last seen at {time}", { time: fmtRel(attentionLastSuccess / 1000) })}</>
+              )}
+            </p>
+          </div>
+          <div className="flex min-w-0 flex-wrap gap-2">
+            {attentionError && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  retryTasksRef.current();
+                  retryStatusRef.current();
+                }}
+              >
+                {t("Retry")}
+              </Button>
+            )}
+            <Button asChild size="sm">
+              <Link href="/function/tasks?create=1">
+                <PlusIcon data-icon="inline-start" />
+                {t("New task")}
+              </Link>
+            </Button>
+            {currentTask && (
+              <Button asChild size="sm" variant="outline" className="max-w-full">
+                <Link href={`/function/tasks/detail?id=${currentTask.id}`}>
+                  <TargetIcon data-icon="inline-start" />
+                  <span className="max-w-56 truncate">{currentTask.name || currentTask.description}</span>
+                </Link>
+              </Button>
+            )}
+          </div>
+        </div>
+
+        <div className="grid border-t sm:grid-cols-3 sm:divide-x">
+          <Link
+            href="/system/intercept/approvals"
+            className="flex items-center gap-3 border-b px-4 py-3 transition-colors hover:bg-muted/40 sm:border-b-0"
+          >
+            <ShieldCheckIcon className="size-4 shrink-0 text-amber-500" />
+            <div className="min-w-0 flex-1">
+              <div className="text-lg font-semibold tabular-nums">
+                {statusSource.lastSuccess === null ? "—" : pendingCount}
+              </div>
+              <div className="truncate text-xs text-muted-foreground">{t("Approval Records")}</div>
+            </div>
+            <ArrowUpRightIcon className="size-3.5 shrink-0 text-muted-foreground" />
+          </Link>
+          <Link
+            href="/function/tasks"
+            className="flex items-center gap-3 border-b px-4 py-3 transition-colors hover:bg-muted/40 sm:border-b-0"
+          >
+            <TargetIcon className="size-4 shrink-0 text-red-500" />
+            <div className="min-w-0 flex-1">
+              <div className="text-lg font-semibold tabular-nums">
+                {tasksSource.lastSuccess === null ? "—" : tasksNeedingAttention.length}
+              </div>
+              <div className="truncate text-xs text-muted-foreground">{t("Tasks")}</div>
+            </div>
+            <ArrowUpRightIcon className="size-3.5 shrink-0 text-muted-foreground" />
+          </Link>
+          <Link
+            href="/function/findings"
+            className="flex items-center gap-3 px-4 py-3 transition-colors hover:bg-muted/40"
+          >
+            <BugIcon className="size-4 shrink-0 text-rose-500" />
+            <div className="min-w-0 flex-1">
+              <div className="text-lg font-semibold tabular-nums">
+                {statusSource.lastSuccess === null ? "—" : findingsNeedingReview}
+              </div>
+              <div className="truncate text-xs text-muted-foreground">{t("Findings")}</div>
+            </div>
+            <ArrowUpRightIcon className="size-3.5 shrink-0 text-muted-foreground" />
+          </Link>
+        </div>
+      </Card>
+
       {/* ── Row 1: 5 stat cards ── */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
         {/* Active tasks */}
@@ -534,13 +693,13 @@ export default function DashboardPage() {
           </CardContent>
         </Card>
 
-        {/* Confirmed findings */}
+        {/* Whole-table findings aggregate */}
         <Card className="gap-1">
           <CardHeader className="pb-0">
             <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
-              <BugIcon className="size-3" /> {t("Confirmed findings")}
+              <BugIcon className="size-3" /> {t("All findings")}
             </div>
-            <div className="text-2xl font-semibold tabular-nums">{findings.length}</div>
+            <div className="text-2xl font-semibold tabular-nums">{findingStats?.total ?? "—"}</div>
           </CardHeader>
           <CardContent className="flex flex-wrap gap-2.5 text-[10px]">
             <span className="text-rose-500">{t("Critical {count}", { count: findingsBySev.critical })}</span>
@@ -567,7 +726,7 @@ export default function DashboardPage() {
             <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
               <ActivityIcon className="size-3" /> {t("Traffic exchanges")}
             </div>
-            <div className="text-2xl font-semibold tabular-nums">{traffic.length}</div>
+            <div className="text-2xl font-semibold tabular-nums">{trafficTotal}</div>
           </CardHeader>
           <CardContent className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
             {settings?.traffic_capture ? (
@@ -1187,7 +1346,9 @@ export default function DashboardPage() {
               </div>
               {settings && !settings.traffic_capture && (
                 <p className="mt-1.5 text-[10px] leading-relaxed text-amber-500">
-                  {t("Traffic capture is off: findings stay recorded, but captured HTTP traffic is required for provable findings.")}{" "}
+                  {t(
+                    "Traffic capture is off: findings stay recorded, but captured HTTP traffic is required for provable findings.",
+                  )}{" "}
                   <Link href="/system/settings" className="underline">
                     {t("Enable in settings")}
                   </Link>

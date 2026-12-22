@@ -2,8 +2,17 @@
 
 import * as React from "react";
 
-import { BarChart3Icon, ChevronLeftIcon, ChevronRightIcon, Loader2Icon, SearchIcon, TerminalIcon } from "lucide-react";
+import {
+  BarChart3Icon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  Loader2Icon,
+  RefreshCwIcon,
+  SearchIcon,
+  TerminalIcon,
+} from "lucide-react";
 
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -50,6 +59,12 @@ function truncate(s: string, maxLen: number): string {
 const PAGE_SIZES = [25, 50, 100];
 const CMD_MAX_LEN = 80;
 
+type CommandLoadState =
+  | { kind: "loading" }
+  | { kind: "ready" }
+  | { kind: "stale"; message: string }
+  | { kind: "error"; message: string };
+
 export default function CommandsPage() {
   const [page, setPage] = React.useState(0);
   const [size, setSize] = React.useState(50);
@@ -59,7 +74,8 @@ export default function CommandsPage() {
 
   const [commands, setCommands] = React.useState<CommandRecord[]>([]);
   const [total, setTotal] = React.useState(0);
-  const [loading, setLoading] = React.useState(false);
+  const [loadState, setLoadState] = React.useState<CommandLoadState>({ kind: "loading" });
+  const [retryToken, setRetryToken] = React.useState(0);
 
   // Per-tool call counts. Fetched only when the dialog opens (one extra aggregate query, no need to pay for it on every page turn).
   const [statsOpen, setStatsOpen] = React.useState(false);
@@ -84,24 +100,30 @@ export default function CommandsPage() {
   // Load data.
   React.useEffect(() => {
     let alive = true;
-    setLoading(true);
+    setLoadState((current) =>
+      current.kind === "ready" || current.kind === "stale" ? current : { kind: "loading" },
+    );
     api
       .commands({ task: taskFilter || undefined, q: queryQ || undefined, page, size })
       .then((r) => {
         if (!alive) return;
         setCommands(r.commands ?? []);
         setTotal(r.total ?? 0);
+        setLoadState({ kind: "ready" });
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         if (!alive) return;
-        setCommands([]);
-        setTotal(0);
+        const message = error instanceof Error ? error.message : t("Failed to load");
+        setLoadState((current) =>
+          current.kind === "ready" || current.kind === "stale"
+            ? { kind: "stale", message }
+            : { kind: "error", message },
+        );
       })
-      .finally(() => alive && setLoading(false));
     return () => {
       alive = false;
     };
-  }, [page, size, queryQ, taskFilter]);
+  }, [page, size, queryQ, taskFilter, retryToken]);
 
   // Stats follow the filters and describe the same set of records as the table (without pagination).
   React.useEffect(() => {
@@ -180,6 +202,7 @@ export default function CommandsPage() {
             size="icon"
             className="size-8"
             disabled={page <= 0}
+            aria-label={t("Previous page")}
             onClick={() => setPage((p) => Math.max(0, p - 1))}
           >
             <ChevronLeftIcon />
@@ -192,6 +215,7 @@ export default function CommandsPage() {
             size="icon"
             className="size-8"
             disabled={page + 1 >= totalPages}
+            aria-label={t("Next page")}
             onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
           >
             <ChevronRightIcon />
@@ -201,6 +225,18 @@ export default function CommandsPage() {
 
       {/* History table */}
       <div className="flex h-[calc(100vh-13rem)] min-h-0 flex-col">
+        {loadState.kind === "error" || loadState.kind === "stale" ? (
+          <Alert variant="destructive" className="mb-3 flex items-center justify-between gap-3">
+            <AlertDescription>
+              {loadState.kind === "stale" ? `${t("Failed to load")}. ` : null}
+              {loadState.message}
+            </AlertDescription>
+            <Button size="sm" variant="outline" onClick={() => setRetryToken((value) => value + 1)}>
+              <RefreshCwIcon data-icon="inline-start" />
+              {t("Retry")}
+            </Button>
+          </Alert>
+        ) : null}
         <Card className="flex min-h-0 flex-1 flex-col overflow-hidden py-0">
           <div className="min-h-0 flex-1 overflow-auto">
             <Table>
@@ -215,13 +251,13 @@ export default function CommandsPage() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {loading && commands.length === 0 ? (
+                {loadState.kind === "loading" && commands.length === 0 ? (
                   <TableRow>
                     <TableCell colSpan={6} className="py-12 text-center">
                       <Loader2Icon className="mx-auto h-5 w-5 animate-spin text-muted-foreground" />
                     </TableCell>
                   </TableRow>
-                ) : commands.length === 0 ? (
+                ) : loadState.kind === "error" ? null : commands.length === 0 ? (
                   <TableRow>
                     <TableCell colSpan={6} className="py-12 text-center text-sm text-muted-foreground">
                       {t("No tool execution records yet")}

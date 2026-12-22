@@ -23,6 +23,7 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import {
   Popover,
   PopoverContent,
@@ -37,7 +38,8 @@ import { Spinner } from "@/components/ui/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { t } from "@/i18n";
-import { api } from "@/lib/api";
+import { ApiError, api } from "@/lib/api";
+import { setVisibleInterval } from "@/lib/polling";
 import type { LLMProfile, Task } from "@/lib/types";
 
 import { AssetsTab } from "./_tabs/assets-tab";
@@ -51,7 +53,7 @@ import { OverviewTab } from "./_tabs/overview-tab";
 import { ReportTab } from "./_tabs/report-tab";
 import { RetestsTab } from "./_tabs/retests-tab";
 import { SessionsTab } from "./_tabs/sessions-tab";
-import { setVisibleInterval } from "@/lib/polling";
+import { isTaskTab, type TaskTab, taskTabFromSearch } from "./section-route";
 
 const TABS = [
   { value: "sessions", label: t("Sessions") },
@@ -65,7 +67,7 @@ const TABS = [
   { value: "coverage", label: t("Asset coverage") },
   { value: "intercept", label: t("Interception approval") },
   { value: "report", label: t("Report") },
-];
+] as const satisfies ReadonlyArray<{ value: TaskTab; label: string }>;
 
 function taskProfileIDs(task: Task): string[] {
   if (task.llm_profile_ids && task.llm_profile_ids.length > 0) {
@@ -103,7 +105,11 @@ function TaskLLMControl({ task, profiles, onUpdated }: { task: Task; profiles: L
       : (activeProfile?.name ?? (activeID ? t("Config #{id}", { id: activeID }) : t("Follow default config")));
   const activeIndex = chain.indexOf(activeID);
   const backupCount = activeIndex >= 0 ? Math.max(0, chain.length - activeIndex - 1) : 0;
-  const currentTitle = [currentLabel, activeProfile?.model, backupCount > 0 ? t("{count} backups", { count: backupCount }) : ""]
+  const currentTitle = [
+    currentLabel,
+    activeProfile?.model,
+    backupCount > 0 ? t("{count} backups", { count: backupCount }) : "",
+  ]
     .filter(Boolean)
     .join(" · ");
   let editorDescription = t(
@@ -169,7 +175,9 @@ function TaskLLMControl({ task, profiles, onUpdated }: { task: Task; profiles: L
         >
           <BrainIcon data-icon="inline-start" />
           <span className="hidden max-w-36 truncate lg:inline">{currentLabel}</span>
-          {!task.llm_rotate && backupCount > 0 && <span className="hidden text-muted-foreground xl:inline">+{backupCount}</span>}
+          {!task.llm_rotate && backupCount > 0 && (
+            <span className="hidden text-muted-foreground xl:inline">+{backupCount}</span>
+          )}
         </Button>
       </PopoverTrigger>
       <PopoverContent ref={popoverContentRef} align="start" className="w-[min(28rem,calc(100vw-2rem))] gap-4 p-4">
@@ -225,10 +233,24 @@ function TaskDetailInner() {
   const [task, setTask] = React.useState<Task | null>(null);
   const [paused, setPaused] = React.useState(false);
   const [loaded, setLoaded] = React.useState(false);
-  const [tab, setTab] = React.useState("sessions");
+  const [loadError, setLoadError] = React.useState<string | null>(null);
+  const [notFound, setNotFound] = React.useState(false);
+  const [updatedAt, setUpdatedAt] = React.useState<number | null>(null);
+  const tab = taskTabFromSearch(searchParams.get("section"));
   const [interceptPendingCount, setInterceptPendingCount] = React.useState(0);
   const [profiles, setProfiles] = React.useState<LLMProfile[]>([]);
   const [archiving, setArchiving] = React.useState(false);
+
+  const setTab = React.useCallback(
+    (nextValue: string) => {
+      if (!isTaskTab(nextValue)) return;
+      const next = new URLSearchParams(searchParams.toString());
+      if (nextValue === "sessions") next.delete("section");
+      else next.set("section", nextValue);
+      router.replace(`/function/tasks/detail?${next.toString()}`, { scroll: false });
+    },
+    [router, searchParams],
+  );
 
   React.useEffect(() => {
     api
@@ -274,9 +296,20 @@ function TaskDetailInner() {
         }
         setTask(base);
         setPaused(at?.paused ?? base.paused ?? false);
+        setLoadError(null);
+        setNotFound(false);
+        setUpdatedAt(Date.now());
       })
-      .catch(() => {
-        // Keep the last rendered task state during a transient poll failure.
+      .catch((error) => {
+        if (taskLoadInFlight.current !== id) return;
+        if (error instanceof ApiError && error.status === 404) {
+          setNotFound(true);
+          setTask(null);
+          return;
+        }
+        // Keep the last rendered task state during a transient poll failure,
+        // while making the stale state and retry action explicit.
+        setLoadError((error as Error).message);
       })
       .finally(() => {
         if (taskLoadInFlight.current === id) {
@@ -319,8 +352,23 @@ function TaskDetailInner() {
   if (!task) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-3 p-10 text-center">
-        <p className="text-muted-foreground">{loaded ? t("Task {id} was deleted, archived, or does not exist", { id }) : t("Loading…")}</p>
-        {loaded && (
+        {loadError ? (
+          <div role="alert" className="grid max-w-lg gap-3 rounded-lg border border-destructive/40 bg-destructive/5 p-5">
+            <p>{t("Failed to load: {error}", { error: loadError })}</p>
+            <Button variant="outline" onClick={load}>
+              {t("Retry")}
+            </Button>
+          </div>
+        ) : (
+          <p className="text-muted-foreground">
+            {notFound
+              ? t("Task {id} was deleted, archived, or does not exist", { id })
+              : loaded
+                ? t("Failed to load")
+                : t("Loading…")}
+          </p>
+        )}
+        {(notFound || loaded) && (
           <Button asChild variant="outline">
             <Link href="/function/tasks">
               <ArrowLeftIcon /> {t("Back to task list")}
@@ -335,7 +383,9 @@ function TaskDetailInner() {
   const terminal = ["done", "failed", "timeout"].includes(task.status);
   const archiveLifecycleEligible = terminal || paused || task.status === "paused";
   const canArchive = archiveLifecycleEligible && !task.archive_blocked_by_task_id;
-  let archiveDisabledReason = task.queued ? t("Queued tasks must be paused first") : t("Running tasks must be paused first");
+  let archiveDisabledReason = task.queued
+    ? t("Queued tasks must be paused first")
+    : t("Running tasks must be paused first");
   if (archiveLifecycleEligible && task.archive_blocked_by_task_id) {
     archiveDisabledReason = t(
       "The task is directly inherited by unarchived task #{id}; archive the dependent task first",
@@ -370,56 +420,74 @@ function TaskDetailInner() {
     <Tabs value={tab} onValueChange={setTab} className="flex flex-1 flex-col gap-0">
       {/* Top fixed area */}
       <header className="sticky top-0 z-10 flex flex-col gap-2 border-b bg-background/95 px-4 py-2.5 backdrop-blur lg:px-6">
-        <div className="flex items-center gap-2">
-          <SidebarTrigger className="-ml-1" />
-          <Button asChild variant="ghost" size="icon" className="size-7">
-            <Link href="/function/tasks">
-              <ArrowLeftIcon />
-            </Link>
-          </Button>
-          <h1 className="min-w-0 flex-1 truncate text-sm font-semibold" title={task.name || task.description}>
-            {task.name || task.description}
-          </h1>
-          <code className="hidden rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground sm:inline">
-            {task.id}
-          </code>
-          <Separator orientation="vertical" className="mx-1 hidden h-4 sm:block" />
-          <TaskLLMControl task={task} profiles={profiles} onUpdated={load} />
-          <StatusBadge domain={terminal ? "task" : "engine"} value={terminal ? task.status : engineMode} dot />
-          {canArchive ? (
-            <AlertDialog>
-              <AlertDialogTrigger asChild>{archiveTrigger}</AlertDialogTrigger>
-              <AlertDialogContent>
-                <AlertDialogHeader>
-                  <AlertDialogTitle>{t("Archive task #{id}?", { id: task.id })}</AlertDialogTitle>
-                  <AlertDialogDescription>
-                    {t(
-                      "The task graph, related records, exclusive assets and traffic, working files, and LLM history will be compressed into cold storage. Once archiving completes, restore it from the \"Archived\" tab of the task list.",
-                    )}
-                  </AlertDialogDescription>
-                </AlertDialogHeader>
-                <AlertDialogFooter>
-                  <AlertDialogCancel>{t("Cancel")}</AlertDialogCancel>
-                  <AlertDialogAction onClick={() => void archiveTask()}>{t("Confirm archive")}</AlertDialogAction>
-                </AlertDialogFooter>
-              </AlertDialogContent>
-            </AlertDialog>
-          ) : (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <span className="inline-flex">{archiveTrigger}</span>
-              </TooltipTrigger>
-              <TooltipContent>{archiveDisabledReason}</TooltipContent>
-            </Tooltip>
-          )}
-          <Button size="sm" variant={controlVariant} onClick={togglePause} disabled={terminal}>
-            {controlIcon}
-            {controlLabel}
-          </Button>
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            <SidebarTrigger className="-ml-1" />
+            <Button asChild variant="ghost" size="icon" className="size-7" aria-label={t("Back to task list")}>
+              <Link href="/function/tasks">
+                <ArrowLeftIcon />
+              </Link>
+            </Button>
+            <h1 className="min-w-0 flex-1 truncate text-sm font-semibold" title={task.name || task.description}>
+              {task.name || task.description}
+            </h1>
+            <code className="hidden rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground lg:inline">
+              {task.id}
+            </code>
+            <StatusBadge domain={terminal ? "task" : "engine"} value={terminal ? task.status : engineMode} dot />
+          </div>
+          <div className="flex items-center justify-end gap-2">
+            <TaskLLMControl task={task} profiles={profiles} onUpdated={load} />
+            <Separator orientation="vertical" className="mx-1 hidden h-4 sm:block" />
+            {canArchive ? (
+              <AlertDialog>
+                <AlertDialogTrigger asChild>{archiveTrigger}</AlertDialogTrigger>
+                <AlertDialogContent>
+                  <AlertDialogHeader>
+                    <AlertDialogTitle>{t("Archive task #{id}?", { id: task.id })}</AlertDialogTitle>
+                    <AlertDialogDescription>
+                      {t(
+                        'The task graph, related records, exclusive assets and traffic, working files, and LLM history will be compressed into cold storage. Once archiving completes, restore it from the "Archived" tab of the task list.',
+                      )}
+                    </AlertDialogDescription>
+                  </AlertDialogHeader>
+                  <AlertDialogFooter>
+                    <AlertDialogCancel>{t("Cancel")}</AlertDialogCancel>
+                    <AlertDialogAction onClick={() => void archiveTask()}>{t("Confirm archive")}</AlertDialogAction>
+                  </AlertDialogFooter>
+                </AlertDialogContent>
+              </AlertDialog>
+            ) : (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <span className="inline-flex">{archiveTrigger}</span>
+                </TooltipTrigger>
+                <TooltipContent>{archiveDisabledReason}</TooltipContent>
+              </Tooltip>
+            )}
+            <Button size="sm" variant={controlVariant} onClick={togglePause} disabled={terminal}>
+              {controlIcon}
+              {controlLabel}
+            </Button>
+          </div>
         </div>
         <p className="truncate text-xs text-muted-foreground">{task.goal}</p>
-        {/* Tabs */}
-        <div className="no-scrollbar min-w-0 overflow-x-auto">
+        <NativeSelect
+          value={tab}
+          onChange={(event) => setTab(event.target.value)}
+          className="w-full md:hidden"
+          aria-label={t("Task")}
+        >
+          {TABS.map((tabItem) => (
+            <NativeSelectOption key={tabItem.value} value={tabItem.value}>
+              {tabItem.label}
+              {tabItem.value === "intercept" && interceptPendingCount > 0
+                ? ` (${interceptPendingCount > 99 ? "99+" : interceptPendingCount})`
+                : ""}
+            </NativeSelectOption>
+          ))}
+        </NativeSelect>
+        <div className="no-scrollbar hidden min-w-0 overflow-x-auto md:block">
           <TabsList variant="default" className="min-w-max">
             {TABS.map((tabItem) => (
               <TabsTrigger key={tabItem.value} value={tabItem.value}>
@@ -434,6 +502,25 @@ function TaskDetailInner() {
           </TabsList>
         </div>
       </header>
+
+      {loadError ? (
+        <Alert variant="destructive" className="mx-4 mt-4 lg:mx-6">
+          <CircleAlertIcon />
+          <AlertDescription className="flex flex-wrap items-center gap-2">
+            <span className="min-w-0 flex-1">
+              {t("Failed to load: {error}", { error: loadError })}
+              {updatedAt ? (
+                <time className="text-muted-foreground ml-2 text-xs" dateTime={new Date(updatedAt).toISOString()}>
+                  {new Date(updatedAt).toLocaleTimeString()}
+                </time>
+              ) : null}
+            </span>
+            <Button size="sm" variant="outline" onClick={load}>
+              {t("Retry")}
+            </Button>
+          </AlertDescription>
+        </Alert>
+      ) : null}
 
       {/* Tab content */}
       <div className="flex-1 p-4 lg:p-6">

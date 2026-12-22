@@ -4,16 +4,28 @@ import * as React from "react";
 
 import { PlusIcon, TrashIcon } from "lucide-react";
 
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { t } from "@/i18n";
 import { api } from "@/lib/api";
-import type { TaskCredential } from "@/lib/types";
 import { setVisibleInterval } from "@/lib/polling";
+import type { TaskCredential } from "@/lib/types";
 
 // Credentials tab (#3): the task's test accounts — user-declared (program alias
 // accounts) and agent-recorded (accounts the workers registered themselves).
@@ -80,11 +92,17 @@ export function CredentialsTab({ taskId }: { taskId: string }) {
       <CardHeader>
         <CardTitle>{t("Test accounts")}</CardTitle>
         <CardDescription>
-          {t("Test accounts for this task. Entries with an empty password mean the agent registers that account and records it. Agent-recorded accounts appear here automatically.")}
+          {t(
+            "Test accounts for this task. Entries with an empty password mean the agent registers that account and records it. Agent-recorded accounts appear here automatically.",
+          )}
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
-        {error ? <p className="text-destructive text-sm">{error}</p> : null}
+        {error ? (
+          <p role="alert" className="text-destructive text-sm">
+            {error}
+          </p>
+        ) : null}
         {items === null ? (
           <Skeleton className="h-24 w-full" />
         ) : items.length === 0 ? (
@@ -92,7 +110,9 @@ export function CredentialsTab({ taskId }: { taskId: string }) {
             <EmptyHeader>
               <EmptyTitle>{t("No test accounts")}</EmptyTitle>
               <EmptyDescription>
-                {t("Add one below, or declare them when creating the task — the agent reuses them for authenticated testing.")}
+                {t(
+                  "Add one below, or declare them when creating the task — the agent reuses them for authenticated testing.",
+                )}
               </EmptyDescription>
             </EmptyHeader>
           </Empty>
@@ -109,28 +129,86 @@ export function CredentialsTab({ taskId }: { taskId: string }) {
                   <code className="max-w-40 truncate rounded bg-muted px-2 py-0.5 text-sm">
                     {c.password === "" ? t("— agent generates —") : t("stored, hidden")}
                   </code>
-                  <Button size="icon" variant="ghost" className="size-7" aria-label={t("Delete credential")} onClick={() => remove(c.id)}>
-                    <TrashIcon />
-                  </Button>
+                  <AlertDialog>
+                    <AlertDialogTrigger asChild>
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        className="size-7"
+                        aria-label={`${t("Delete credential")} · ${c.username} · ${c.domain}`}
+                      >
+                        <TrashIcon />
+                      </Button>
+                    </AlertDialogTrigger>
+                    <AlertDialogContent>
+                      <AlertDialogHeader>
+                        <AlertDialogTitle>{t("Delete credential")}</AlertDialogTitle>
+                        <AlertDialogDescription>
+                          {c.domain} · {c.username}
+                        </AlertDialogDescription>
+                      </AlertDialogHeader>
+                      <AlertDialogFooter>
+                        <AlertDialogCancel>{t("Cancel")}</AlertDialogCancel>
+                        <AlertDialogAction onClick={() => void remove(c.id)}>{t("Confirm delete")}</AlertDialogAction>
+                      </AlertDialogFooter>
+                    </AlertDialogContent>
+                  </AlertDialog>
                 </div>
                 {c.note ? <p className="text-muted-foreground w-full text-xs">{c.note}</p> : null}
               </div>
             ))}
           </div>
         )}
-        <div className="grid gap-2 sm:grid-cols-[1fr_1fr_1fr_auto]">
-          <Input placeholder={t("domain (e.g. target.example.com)")} value={domain} onChange={(e) => setDomain(e.target.value)} />
-          <Input placeholder={t("email or username")} value={username} onChange={(e) => setUsername(e.target.value)} />
-          <Input
-            placeholder={t("password (empty = agent generates)")}
-            type="text"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-          />
-          <Button variant="outline" disabled={adding || !domain.trim() || !username.trim()} onClick={add}>
+        <div className="grid items-end gap-3 sm:grid-cols-3">
+          <div className="grid gap-1.5">
+            <Label htmlFor="credential-domain">{t("Domain")}</Label>
+            <Input
+              id="credential-domain"
+              placeholder={t("domain (e.g. target.example.com)")}
+              value={domain}
+              onChange={(e) => setDomain(e.target.value)}
+              autoComplete="off"
+            />
+          </div>
+          <div className="grid gap-1.5">
+            <Label htmlFor="credential-username">{t("Username")}</Label>
+            <Input
+              id="credential-username"
+              placeholder={t("email or username")}
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              autoComplete="off"
+            />
+          </div>
+          <div className="grid gap-1.5">
+            <Label htmlFor="credential-password">{t("Password")}</Label>
+            <Input
+              id="credential-password"
+              placeholder={t("password (empty = agent generates)")}
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              autoComplete="new-password"
+            />
+          </div>
+          <div className="grid gap-1.5 sm:col-span-3">
+            <Label htmlFor="credential-note">{t("Note (optional)")}</Label>
+            <Input
+              id="credential-note"
+              placeholder={t("note (optional, e.g. program alias account)")}
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              autoComplete="off"
+            />
+          </div>
+          <Button
+            className="sm:col-span-3 sm:justify-self-end"
+            variant="outline"
+            disabled={adding || !domain.trim() || !username.trim()}
+            onClick={() => void add()}
+          >
             <PlusIcon /> {t("Add")}
           </Button>
-          <Input className="sm:col-span-4" placeholder={t("note (optional, e.g. program alias account)")} value={note} onChange={(e) => setNote(e.target.value)} />
         </div>
       </CardContent>
     </Card>

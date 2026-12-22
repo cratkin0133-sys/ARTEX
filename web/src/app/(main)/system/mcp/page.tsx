@@ -13,6 +13,17 @@ import { Switch } from "@/components/ui/switch";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
+import {
   Sheet,
   SheetContent,
   SheetHeader,
@@ -59,6 +70,7 @@ export default function MCPPage() {
   const [tools, setTools] = React.useState<MCPTool[]>([]);
   const [toolsLoading, setToolsLoading] = React.useState(false);
   const [refreshing, setRefreshing] = React.useState(false);
+  const [submitted, setSubmitted] = React.useState(false);
 
   const load = React.useCallback(() => {
     api.agents().then(setAgents).catch(() => {});
@@ -105,6 +117,7 @@ export default function MCPPage() {
   function openAdd() {
     setEditing(null);
     setForm(emptyForm);
+    setSubmitted(false);
     setTools([]);
     setTab("config");
     setOpen(true);
@@ -122,6 +135,7 @@ export default function MCPPage() {
       insecure: s.insecure ?? false,
       timeoutSeconds: s.timeout_seconds ? String(s.timeout_seconds) : "",
     });
+    setSubmitted(false);
     setTab("config");
     setOpen(true);
     loadTools(s.id);
@@ -139,6 +153,7 @@ export default function MCPPage() {
   }
 
   async function saveForm() {
+    setSubmitted(true);
     if (!form.name.trim()) {
       toast.error(t("Please fill in the name"));
       return;
@@ -240,6 +255,10 @@ export default function MCPPage() {
   }
 
   function renderForm() {
+    const nameInvalid = submitted && !form.name.trim();
+    const commandInvalid = submitted && form.transport === "stdio" && !form.command.trim();
+    const urlInvalid = submitted && form.transport !== "stdio" && !form.url.trim();
+
     return (
       <div className="grid gap-4 py-4">
         <div className="grid gap-2">
@@ -275,7 +294,14 @@ export default function MCPPage() {
             placeholder="filesystem"
             value={form.name}
             onChange={(e) => setF({ name: e.target.value })}
+            aria-invalid={nameInvalid}
+            aria-describedby={nameInvalid ? "m-name-error" : undefined}
           />
+          {nameInvalid ? (
+            <p id="m-name-error" className="text-destructive text-xs">
+              {t("Required")}
+            </p>
+          ) : null}
         </div>
         {form.transport === "stdio" ? (
           <>
@@ -287,7 +313,14 @@ export default function MCPPage() {
                 placeholder="npx"
                 value={form.command}
                 onChange={(e) => setF({ command: e.target.value })}
+                aria-invalid={commandInvalid}
+                aria-describedby={commandInvalid ? "m-cmd-error" : undefined}
               />
+              {commandInvalid ? (
+                <p id="m-cmd-error" className="text-destructive text-xs">
+                  {t("Required")}
+                </p>
+              ) : null}
             </div>
             <div className="grid gap-2">
               <Label htmlFor="m-args">{t("Arguments (space-separated)")}</Label>
@@ -309,14 +342,24 @@ export default function MCPPage() {
               placeholder="https://mcp.example.com/mcp"
               value={form.url}
               onChange={(e) => setF({ url: e.target.value })}
+              aria-invalid={urlInvalid}
+              aria-describedby={urlInvalid ? "m-url-error" : undefined}
             />
-            <label className="flex items-center gap-2 text-sm">
+            {urlInvalid ? (
+              <p id="m-url-error" className="text-destructive text-xs">
+                {t("Required")}
+              </p>
+            ) : null}
+            <div className="flex items-center gap-2 text-sm">
               <Checkbox
+                id="m-insecure"
                 checked={form.insecure}
                 onCheckedChange={(v) => setF({ insecure: v === true })}
               />
-              {t("Skip TLS certificate verification (self-signed certs)")}
-            </label>
+              <Label htmlFor="m-insecure" className="font-normal">
+                {t("Skip TLS certificate verification (self-signed certs)")}
+              </Label>
+            </div>
             <Label htmlFor="m-timeout">{t("Request timeout (seconds, default 120)")}</Label>
             <Input
               id="m-timeout"
@@ -399,8 +442,7 @@ export default function MCPPage() {
         {servers.map((s) => (
           <Card
             key={s.id}
-            onClick={() => openEdit(s)}
-            className="hover:border-primary/60 cursor-pointer gap-3 transition hover:shadow-sm"
+            className="gap-3 transition hover:border-primary/60 hover:shadow-sm"
           >
             <CardHeader>
               <div className="flex items-center gap-2">
@@ -422,20 +464,38 @@ export default function MCPPage() {
                     {t("not connected yet")}
                   </Badge>
                 )}
-                <div className="ml-auto flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+                <div className="ml-auto flex items-center gap-2">
+                  <Button size="sm" variant="outline" onClick={() => openEdit(s)}>
+                    {t("Edit")}
+                  </Button>
                   <Switch
                     checked={s.enabled}
                     onCheckedChange={() => toggleEnabled(s)}
-                    aria-label={t("Enable")}
+                    aria-label={`${t("Enable")} · ${s.name}`}
                   />
-                  <Button
-                    size="icon"
-                    variant="outline"
-                    aria-label={t("Delete")}
-                    onClick={() => removeServer(s)}
-                  >
-                    <Trash2Icon className="text-destructive" />
-                  </Button>
+                  <AlertDialog>
+                    <AlertDialogTrigger asChild>
+                      <Button size="icon" variant="outline" aria-label={`${t("Delete")} · ${s.name}`}>
+                        <Trash2Icon className="text-destructive" />
+                      </Button>
+                    </AlertDialogTrigger>
+                    <AlertDialogContent>
+                      <AlertDialogHeader>
+                        <AlertDialogTitle>{t("Confirm delete")}</AlertDialogTitle>
+                        <AlertDialogDescription>
+                          <span className="font-medium text-foreground">{s.name}</span>
+                          <br />
+                          {t("This action cannot be undone.")}
+                        </AlertDialogDescription>
+                      </AlertDialogHeader>
+                      <AlertDialogFooter>
+                        <AlertDialogCancel>{t("Cancel")}</AlertDialogCancel>
+                        <AlertDialogAction variant="destructive" onClick={() => void removeServer(s)}>
+                          {t("Confirm delete")}
+                        </AlertDialogAction>
+                      </AlertDialogFooter>
+                    </AlertDialogContent>
+                  </AlertDialog>
                 </div>
               </div>
             </CardHeader>
@@ -443,18 +503,22 @@ export default function MCPPage() {
               <p className="text-muted-foreground text-sm">
                 {s.tools && s.tools.length > 0 ? t("{count} tools", { count: s.tools.length }) : t("No tools discovered yet")}
               </p>
-              <div className="grid gap-2" onClick={(e) => e.stopPropagation()}>
+              <div className="grid gap-2">
                 <span className="text-muted-foreground text-xs">{t("Visibility (granted per agent)")}</span>
                 <div className="flex flex-wrap gap-x-4 gap-y-2">
-                  {agents.map((a) => (
-                    <label key={a.key} className="flex items-center gap-2 text-sm">
-                      <Checkbox
-                        checked={(visibility[s.id] ?? []).includes(a.id)}
-                        onCheckedChange={() => toggleVisibility(s.id, a.id, a.name)}
-                      />
-                      {a.name}
-                    </label>
-                  ))}
+                  {agents.map((a) => {
+                    const inputId = `mcp-${s.id}-agent-${a.id}`;
+                    return (
+                      <div key={a.key} className="flex items-center gap-2 text-sm">
+                        <Checkbox
+                          id={inputId}
+                          checked={(visibility[s.id] ?? []).includes(a.id)}
+                          onCheckedChange={() => toggleVisibility(s.id, a.id, a.name)}
+                        />
+                        <Label htmlFor={inputId} className="font-normal">{a.name}</Label>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             </CardContent>

@@ -203,10 +203,10 @@ function ActionBadge({ action }: { action: InterceptAction }) {
   return <Badge variant="outline" className="border-amber-400 text-amber-600">{t("Ask")}</Badge>;
 }
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
+function Field({ id, label, children }: { id: string; label: string; children: React.ReactNode }) {
   return (
     <div className="space-y-1.5">
-      <Label className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
+      <Label htmlFor={id} className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
         {label}
       </Label>
       {children}
@@ -321,7 +321,12 @@ function JudgeCard() {
         </div>
         <div className="flex shrink-0 items-center gap-2">
           <span className="text-xs text-muted-foreground">{cfg.enabled ? t("Enabled") : t("Disabled")}</span>
-          <Switch checked={cfg.enabled} disabled={loading} onCheckedChange={(v) => patch({ enabled: v })} />
+          <Switch
+            checked={cfg.enabled}
+            disabled={loading}
+            onCheckedChange={(v) => patch({ enabled: v })}
+            aria-label={t("Model fallback approval")}
+          />
         </div>
       </div>
 
@@ -366,7 +371,9 @@ function JudgeCard() {
             <CardContent className="flex h-full flex-col gap-2 p-4">
               <div className="flex items-center justify-between">
                 <div>
-                  <p className="text-sm font-medium">{t("Approval prompt")}</p>
+                  <Label htmlFor="judge-prompt" className="text-sm font-medium">
+                    {t("Approval prompt")}
+                  </Label>
                   <p className="text-xs text-muted-foreground">{t("The model decides ALLOW / ASK / DENY based on this; directly editable")}</p>
                 </div>
                 <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={restorePrompt} disabled={saving}>
@@ -374,6 +381,7 @@ function JudgeCard() {
                 </Button>
               </div>
               <Textarea
+                id="judge-prompt"
                 className="min-h-[22rem] flex-1 resize-none font-mono text-xs leading-relaxed"
                 value={cfg.prompt}
                 onChange={(e) => patch({ prompt: e.target.value })}
@@ -389,9 +397,9 @@ function JudgeCard() {
             <CardContent className="space-y-5 p-4">
               <div className="space-y-4">
                 <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{t("Judge model and policy")}</p>
-                <Field label={t("Approval model")}>
+                <Field id="judge-profile" label={t("Approval model")}>
                   <Select value={String(cfg.profile_id || 0)} onValueChange={(v) => patch({ profile_id: Number(v) })}>
-                    <SelectTrigger><SelectValue /></SelectTrigger>
+                    <SelectTrigger id="judge-profile"><SelectValue /></SelectTrigger>
                     <SelectContent>
                       <SelectItem value={FOLLOW_ACTIVE}>{t("Follow active profile")}</SelectItem>
                       {profiles.map((p) => (
@@ -402,17 +410,18 @@ function JudgeCard() {
                     </SelectContent>
                   </Select>
                 </Field>
-                <Field label={t("Judge mode")}>
+                <Field id="judge-mode" label={t("Judge mode")}>
                   <Select value={cfg.mode ?? "closed"} onValueChange={(v) => patch({ mode: v as JudgeConfig["mode"] })}>
-                    <SelectTrigger><SelectValue /></SelectTrigger>
+                    <SelectTrigger id="judge-mode"><SelectValue /></SelectTrigger>
                     <SelectContent>
                       <SelectItem value="closed">{t("Closed questions (code decides; prompt is the operator policy; failure asks)")}</SelectItem>
                       <SelectItem value="freeform">{t("Free-form prompt (model decides)")}</SelectItem>
                     </SelectContent>
                   </Select>
                 </Field>
-                <Field label={t("Model judge timeout (seconds)")}>
+                <Field id="judge-timeout" label={t("Model judge timeout (seconds)")}>
                   <Input
+                    id="judge-timeout"
                     type="number"
                     min={1}
                     value={cfg.timeout_seconds}
@@ -422,9 +431,9 @@ function JudgeCard() {
                     }}
                   />
                 </Field>
-                <Field label={t("When the model fails (error / timeout / unparsable)")}>
+                <Field id="judge-fail-action" label={t("When the model fails (error / timeout / unparsable)")}>
                   <Select value={cfg.fail_action} onValueChange={(v) => patch({ fail_action: v as JudgeConfig["fail_action"] })}>
-                    <SelectTrigger><SelectValue /></SelectTrigger>
+                    <SelectTrigger id="judge-fail-action"><SelectValue /></SelectTrigger>
                     <SelectContent>
                       <SelectItem value="allow">{t("Allow")}</SelectItem>
                       <SelectItem value="ask">{t("Escalate to human approval")}</SelectItem>
@@ -438,8 +447,9 @@ function JudgeCard() {
 
               <div className="space-y-4">
                 <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{t("Human approval (when the model decides \"ask\")")}</p>
-                <Field label={t("Approval wait timeout (seconds)")}>
+                <Field id="judge-ask-timeout" label={t("Approval wait timeout (seconds)")}>
                   <Input
+                    id="judge-ask-timeout"
                     type="number"
                     min={5}
                     value={cfg.ask_timeout_seconds}
@@ -449,9 +459,9 @@ function JudgeCard() {
                     }}
                   />
                 </Field>
-                <Field label={t("Default action after timeout")}>
+                <Field id="judge-ask-action" label={t("Default action after timeout")}>
                   <Select value={cfg.ask_timeout_action} onValueChange={(v) => patch({ ask_timeout_action: v as JudgeConfig["ask_timeout_action"] })}>
-                    <SelectTrigger><SelectValue /></SelectTrigger>
+                    <SelectTrigger id="judge-ask-action"><SelectValue /></SelectTrigger>
                     <SelectContent>
                       <SelectItem value="deny">{t("Block")}</SelectItem>
                       <SelectItem value="allow">{t("Allow")}</SelectItem>
@@ -577,9 +587,11 @@ export default function InterceptPage() {
     }
   }
 
-  async function handleDelete(id: number) {
+  async function handleDelete(rule: InterceptRule) {
+    const confirmed = window.confirm(`${t("Delete")} "${rule.name}"?\n\n${t("This action cannot be undone.")}`);
+    if (!confirmed) return;
     try {
-      await api.deleteInterceptRule(id);
+      await api.deleteInterceptRule(rule.id);
       toast.success(t("Rule deleted"));
       load();
     } catch (e) {
@@ -761,12 +773,14 @@ export default function InterceptPage() {
                       <Switch
                         checked={rule.enabled}
                         onCheckedChange={() => handleToggle(rule)}
+                        aria-label={`${t("Enable")} · ${rule.name}`}
                       />
                     </TableCell>
                     <TableCell>
                       <div className="flex items-center justify-end gap-0.5">
                         <Button
                           size="icon" variant="ghost" className="h-7 w-7"
+                          aria-label={`${t("Edit")} · ${rule.name}`}
                           onClick={() => openEdit(rule)}
                         >
                           <PencilIcon className="h-3.5 w-3.5" />
@@ -774,7 +788,8 @@ export default function InterceptPage() {
                         <Button
                           size="icon" variant="ghost"
                           className="h-7 w-7 text-destructive hover:text-destructive"
-                          onClick={() => handleDelete(rule.id)}
+                          aria-label={`${t("Delete")} · ${rule.name}`}
+                          onClick={() => handleDelete(rule)}
                         >
                           <Trash2Icon className="h-3.5 w-3.5" />
                         </Button>
@@ -806,16 +821,18 @@ export default function InterceptPage() {
           </SheetHeader>
 
           <div className="flex-1 min-h-0 overflow-y-auto px-6 py-5 space-y-5">
-            <Field label={t("Name")}>
+            <Field id="intercept-rule-name" label={t("Name")}>
               <Input
+                id="intercept-rule-name"
                 placeholder={t("Give the rule a name")}
                 value={form.name}
                 onChange={(e) => set({ name: e.target.value })}
               />
             </Field>
 
-            <Field label={t("Priority (higher numbers match first)")}>
+            <Field id="intercept-rule-priority" label={t("Priority (higher numbers match first)")}>
               <Input
+                id="intercept-rule-priority"
                 type="number"
                 value={form.priority}
                 onChange={(e) => set({ priority: parseInt(e.target.value) || 0 })}
@@ -824,12 +841,12 @@ export default function InterceptPage() {
 
             <Separator />
 
-            <Field label={t("Match target")}>
+            <Field id="intercept-rule-target" label={t("Match target")}>
               <Select
                 value={form.match_target}
                 onValueChange={(v) => set({ match_target: v as RuleForm["match_target"] })}
               >
-                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectTrigger id="intercept-rule-target"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="tool_name">{t("Tool name (tool_name)")}</SelectItem>
                   <SelectItem value="tool_input">{t("Input content (tool_input JSON)")}</SelectItem>
@@ -837,7 +854,7 @@ export default function InterceptPage() {
               </Select>
             </Field>
 
-            <Field label={t("Match type")}>
+            <Field id="intercept-rule-match-type" label={t("Match type")}>
               <Select
                 value={form.match_type}
                 onValueChange={(v) => {
@@ -846,7 +863,7 @@ export default function InterceptPage() {
                   set(match_type === "argv" ? { match_type, match_target: "tool_input" } : { match_type });
                 }}
               >
-                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectTrigger id="intercept-rule-match-type"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="string">{t("String contains")}</SelectItem>
                   <SelectItem value="regex">{t("Regular expression")}</SelectItem>
@@ -855,8 +872,9 @@ export default function InterceptPage() {
               </Select>
             </Field>
 
-            <Field label={t("Pattern")}>
+            <Field id="intercept-rule-pattern" label={t("Pattern")}>
               <Input
+                id="intercept-rule-pattern"
                 placeholder={form.match_type === "regex" ? "^Bash$" : form.match_type === "argv" ? '["git","push"]' : "rm -rf"}
                 value={form.pattern}
                 onChange={(e) => set({ pattern: e.target.value })}
@@ -888,12 +906,12 @@ export default function InterceptPage() {
 
             <Separator />
 
-            <Field label={t("Interception policy")}>
+            <Field id="intercept-rule-action" label={t("Interception policy")}>
               <Select
                 value={form.action}
                 onValueChange={(v) => set({ action: v as InterceptAction })}
               >
-                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectTrigger id="intercept-rule-action"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="allow">{t("Allow — pass through directly, skipping the remaining rules")}</SelectItem>
                   <SelectItem value="deny">{t("Block — cut it off and return a denial message to the model")}</SelectItem>
@@ -903,8 +921,12 @@ export default function InterceptPage() {
             </Field>
 
             {form.action !== "allow" && (
-              <Field label={form.action === "deny" ? t("Denial message (returned to the model)") : t("Approval note (optional)")}>
+              <Field
+                id="intercept-rule-message"
+                label={form.action === "deny" ? t("Denial message (returned to the model)") : t("Approval note (optional)")}
+              >
                 <Textarea
+                  id="intercept-rule-message"
                   placeholder={form.action === "deny" ? t("Blocked by the security policy") : ""}
                   value={form.message}
                   onChange={(e) => set({ message: e.target.value })}
@@ -925,12 +947,14 @@ export default function InterceptPage() {
                   <Switch
                     checked={form.timeout_enabled}
                     onCheckedChange={(v) => set({ timeout_enabled: v })}
+                    aria-label={t("Enable approval timeout")}
                   />
                 </div>
                 {form.timeout_enabled && (
                   <div className="flex items-end gap-3">
-                    <Field label={t("Timeout (seconds)")}>
+                    <Field id="intercept-rule-timeout" label={t("Timeout (seconds)")}>
                       <Input
+                        id="intercept-rule-timeout"
                         type="number"
                         min={5}
                         className="w-28"
@@ -941,12 +965,12 @@ export default function InterceptPage() {
                         }}
                       />
                     </Field>
-                    <Field label={t("Timeout action")}>
+                    <Field id="intercept-rule-timeout-action" label={t("Timeout action")}>
                       <Select
                         value={form.timeout_action}
                         onValueChange={(v) => set({ timeout_action: v as "deny" | "allow" })}
                       >
-                        <SelectTrigger className="w-32"><SelectValue /></SelectTrigger>
+                        <SelectTrigger id="intercept-rule-timeout-action" className="w-32"><SelectValue /></SelectTrigger>
                         <SelectContent>
                           <SelectItem value="deny">{t("Auto-deny")}</SelectItem>
                           <SelectItem value="allow">{t("Auto-allow")}</SelectItem>

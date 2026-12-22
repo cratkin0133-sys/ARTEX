@@ -48,7 +48,7 @@ justify it, and every autonomous action passes through scope rules, approval gat
 ```bash
 git clone https://github.com/BaaRai/ARTEX.git
 cd ARTEX
-cp .env.example .env            # set POSTGRES_PASSWORD (and optionally an LLM key)
+cp .env.example .env            # set POSTGRES_PASSWORD; an LLM is optional to boot, but required before the first task
 docker compose up -d --build    # builds from this checkout, starts PostgreSQL
 ```
 
@@ -58,6 +58,17 @@ printed at startup:
 ```bash
 docker compose logs artex | grep "Setup token"
 ```
+
+After signing in, ARTEX opens a readiness checklist. It links directly to each missing prerequisite and does not mark the instance ready until it has an active model profile and explicit authorized target scope.
+
+### Run your first authorized assessment
+
+1. In **Administration → LLM**, add a provider, model, and credentials. The first-profile flow tests the connection and activates it.
+2. In **Assets**, create a company and add only the domains, IP addresses, or networks you have permission to test.
+3. Choose whether to record HTTP traffic. Capture is recommended when requests and responses must prove findings.
+4. Open **Tasks**, create a task, and review its effective scope and model before starting it.
+
+`Queued` means ARTEX is waiting for a runnable model or an available task slot. `Running` means the planner or workers can advance the assessment.
 
 > Multi-arch release images (`linux/amd64`, `linux/arm64`) are published to GitHub Container
 > Registry at `ghcr.io/baarai/artex` from the next tagged release; v0.7.0 predates the publish

@@ -120,6 +120,8 @@ interface FlatFindingsState {
   total: number;
   loaded: boolean;
   loading: boolean;
+  error?: string;
+  updatedAt?: number;
 }
 
 const EMPTY_FLAT_STATE: FlatFindingsState = { items: [], total: 0, loaded: false, loading: false };
@@ -148,7 +150,7 @@ export default function FindingsPage() {
   const company = useActiveCompany();
   const [view, setView] = React.useState<FindingView>("flat");
   const [severity, setSeverity] = React.useState<"all" | Severity>("all");
-  const [status, setStatus] = React.useState<"all" | FindingStatus>("all");
+  const [status, setStatus] = React.useState<"all" | FindingStatus>("pending");
   const [reportState, setReportState] = React.useState<"all" | FindingReportState>("all");
   const [verificationStatus, setVerificationStatus] = React.useState<"all" | VerificationStatus>("all");
   const [vulnclass, setVulnclass] = React.useState<string>("all");
@@ -169,6 +171,9 @@ export default function FindingsPage() {
   const [total, setTotal] = React.useState(0);
   const [stats, setStats] = React.useState<FindingStats>(EMPTY_STATS);
   const [statsLoaded, setStatsLoaded] = React.useState(false);
+  const [statsError, setStatsError] = React.useState<string | null>(null);
+  const [statsReloadTick, setStatsReloadTick] = React.useState(0);
+  const [statsUpdatedAt, setStatsUpdatedAt] = React.useState<number | null>(null);
   const [preferencesHydrated, setPreferencesHydrated] = React.useState(false);
   const [page, setPage] = React.useState(1);
   const [pageSize, setPageSize] = React.useState(10);
@@ -380,7 +385,7 @@ export default function FindingsPage() {
     const requestFilter = filterFingerprint;
     if (activeFilterFingerprint.current !== requestFilter) return;
     const request = ++flatRequest.current;
-    setFlat((current) => ({ ...current, loading: true }));
+    setFlat((current) => ({ ...current, loading: true, error: undefined }));
     try {
       const result = await api.findingsPage({
         page: flatPage,
@@ -397,11 +402,17 @@ export default function FindingsPage() {
         company,
       });
       if (request !== flatRequest.current || activeFilterFingerprint.current !== requestFilter) return;
-      setFlat({ items: result.items, total: result.total, loaded: true, loading: false });
-    } catch {
+      setFlat({
+        items: result.items,
+        total: result.total,
+        loaded: true,
+        loading: false,
+        updatedAt: Date.now(),
+      });
+    } catch (error) {
       if (request !== flatRequest.current || activeFilterFingerprint.current !== requestFilter) return;
       // Polling keeps the last successful snapshot visible.
-      setFlat((current) => ({ ...current, loading: false }));
+      setFlat((current) => ({ ...current, loading: false, error: (error as Error).message }));
     }
   }, [
     activeAssetScope,
@@ -691,10 +702,12 @@ export default function FindingsPage() {
           if (alive) {
             setStats(s);
             setStatsLoaded(true);
+            setStatsError(null);
+            setStatsUpdatedAt(Date.now());
           }
         })
-        .catch(() => {
-          // Keep the previous aggregate snapshot until the next poll.
+        .catch((error) => {
+          if (alive) setStatsError((error as Error).message);
         });
     };
     load();
@@ -703,7 +716,7 @@ export default function FindingsPage() {
       alive = false;
       stopPolling();
     };
-  }, [company]);
+  }, [company, statsReloadTick]);
 
   React.useEffect(() => {
     if (!statsLoaded) return;
@@ -951,15 +964,98 @@ export default function FindingsPage() {
     }
   }
 
+  const applyStatFilter = (next: {
+    severity?: "all" | Severity;
+    status?: "all" | FindingStatus;
+    reportState?: "all" | FindingReportState;
+  }) => {
+    setSeverity(next.severity ?? "all");
+    setStatus(next.status ?? "all");
+    setReportState(next.reportState ?? "all");
+    setVerificationStatus("all");
+    setVulnclass("all");
+    setTask("all");
+    setSearch("");
+    setQuery("");
+  };
+  const onlyStatusFilter =
+    severity === "all" && reportState === "all" && verificationStatus === "all" && vulnclass === "all" && task === "all" && !query;
+  const onlyReportFilter =
+    severity === "all" && status === "all" && verificationStatus === "all" && vulnclass === "all" && task === "all" && !query;
+  const onlySeverityFilter =
+    status === "all" && reportState === "all" && verificationStatus === "all" && vulnclass === "all" && task === "all" && !query;
+
   const statCards = [
-    { label: t("Total findings"), value: stats.total, icon: BugIcon },
-    { label: t("Pending"), value: stats.pending, tone: "text-amber-500", icon: ClockIcon },
-    { label: t("Submitted"), value: stats.submitted, tone: "text-amber-500", icon: FileUpIcon },
-    { label: t("Accepted"), value: stats.accepted, tone: "text-emerald-500", icon: CircleCheckIcon },
-    { label: t("Critical"), value: stats.critical, tone: "text-rose-600", icon: ShieldAlertIcon },
-    { label: t("High"), value: stats.high, tone: "text-red-500", icon: TriangleAlertIcon },
-    { label: t("Medium"), value: stats.medium, tone: "text-amber-500", icon: TriangleAlertIcon },
-    { label: t("Low"), value: stats.low, tone: "text-slate-500", icon: InfoIcon },
+    {
+      label: t("Total findings"),
+      value: statsLoaded ? stats.total : "—",
+      icon: BugIcon,
+      active:
+        severity === "all" &&
+        status === "all" &&
+        reportState === "all" &&
+        verificationStatus === "all" &&
+        vulnclass === "all" &&
+        task === "all" &&
+        !query,
+      apply: () => applyStatFilter({}),
+    },
+    {
+      label: t("Pending"),
+      value: statsLoaded ? stats.pending : "—",
+      tone: "text-amber-500",
+      icon: ClockIcon,
+      active: status === "pending" && onlyStatusFilter,
+      apply: () => applyStatFilter({ status: "pending" }),
+    },
+    {
+      label: t("Submitted"),
+      value: statsLoaded ? stats.submitted : "—",
+      tone: "text-amber-500",
+      icon: FileUpIcon,
+      active: reportState === "submitted" && onlyReportFilter,
+      apply: () => applyStatFilter({ reportState: "submitted" }),
+    },
+    {
+      label: t("Accepted"),
+      value: statsLoaded ? stats.accepted : "—",
+      tone: "text-emerald-500",
+      icon: CircleCheckIcon,
+      active: reportState === "accepted" && onlyReportFilter,
+      apply: () => applyStatFilter({ reportState: "accepted" }),
+    },
+    {
+      label: t("Critical"),
+      value: statsLoaded ? stats.critical : "—",
+      tone: "text-rose-600",
+      icon: ShieldAlertIcon,
+      active: severity === "critical" && onlySeverityFilter,
+      apply: () => applyStatFilter({ severity: "critical" }),
+    },
+    {
+      label: t("High"),
+      value: statsLoaded ? stats.high : "—",
+      tone: "text-red-500",
+      icon: TriangleAlertIcon,
+      active: severity === "high" && onlySeverityFilter,
+      apply: () => applyStatFilter({ severity: "high" }),
+    },
+    {
+      label: t("Medium"),
+      value: statsLoaded ? stats.medium : "—",
+      tone: "text-amber-500",
+      icon: TriangleAlertIcon,
+      active: severity === "medium" && onlySeverityFilter,
+      apply: () => applyStatFilter({ severity: "medium" }),
+    },
+    {
+      label: t("Low"),
+      value: statsLoaded ? stats.low : "—",
+      tone: "text-slate-500",
+      icon: InfoIcon,
+      active: severity === "low" && onlySeverityFilter,
+      apply: () => applyStatFilter({ severity: "low" }),
+    },
   ];
 
   // The "current filter" count in the export dialog: both views share the same filters, only the counting source differs.
@@ -993,11 +1089,29 @@ export default function FindingsPage() {
   const flatListCard = (
     <Card className="gap-0 py-0">
       <CardContent className="px-0">
+        {flat.error ? (
+          <div
+            role={flat.loaded ? "status" : "alert"}
+            className="m-4 flex flex-wrap items-center gap-2 rounded-lg border border-destructive/40 bg-destructive/5 px-4 py-3 text-sm"
+          >
+            <span className="min-w-0 flex-1">
+              {t("Failed to load: {error}", { error: flat.error })}
+              {flat.loaded && flat.updatedAt ? (
+                <time className="text-muted-foreground ml-2 text-xs" dateTime={new Date(flat.updatedAt).toISOString()}>
+                  {new Date(flat.updatedAt).toLocaleTimeString()}
+                </time>
+              ) : null}
+            </span>
+            <Button size="sm" variant="outline" onClick={() => void loadFlat()}>
+              {t("Retry")}
+            </Button>
+          </div>
+        ) : null}
         {flat.loading && !flat.loaded ? (
           <div className="flex min-h-36 items-center justify-center">
             <Spinner />
           </div>
-        ) : (
+        ) : flat.error && !flat.loaded ? null : (
           <>
             <FindingsTable items={flat.items} selectAllLabel={t("Select all on this page")} {...rowProps} />
             <TablePagination
@@ -1024,8 +1138,8 @@ export default function FindingsPage() {
           <h1 className="text-xl font-semibold tracking-tight">{t("Findings")}</h1>
           <p className="text-muted-foreground text-sm">{t("Cross-task vulnerability overview")}</p>
         </div>
-        <Tabs value={view} onValueChange={(v) => setView(v as FindingView)}>
-          <TabsList>
+        <Tabs value={view} onValueChange={(v) => setView(v as FindingView)} className="max-w-full overflow-x-auto">
+          <TabsList className="w-max">
             <TabsTrigger value="flat">{t("All findings")}</TabsTrigger>
             <TabsTrigger value="grouped">{t("By task")}</TabsTrigger>
             <TabsTrigger value="asset">{t("By asset")}</TabsTrigger>
@@ -1033,18 +1147,46 @@ export default function FindingsPage() {
         </Tabs>
       </div>
       <div className="flex flex-1 flex-col gap-4 md:gap-6">
+        {statsError ? (
+          <div
+            role={statsLoaded ? "status" : "alert"}
+            className="flex flex-wrap items-center gap-2 rounded-lg border border-destructive/40 bg-destructive/5 px-4 py-3 text-sm"
+          >
+            <span className="min-w-0 flex-1">
+              {t("Failed to load: {error}", { error: statsError })}
+              {statsLoaded && statsUpdatedAt ? (
+                <time className="text-muted-foreground ml-2 text-xs" dateTime={new Date(statsUpdatedAt).toISOString()}>
+                  {new Date(statsUpdatedAt).toLocaleTimeString()}
+                </time>
+              ) : null}
+            </span>
+            <Button size="sm" variant="outline" onClick={() => setStatsReloadTick((tick) => tick + 1)}>
+              {t("Retry")}
+            </Button>
+          </div>
+        ) : null}
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-4 lg:grid-cols-8">
           {statCards.map((stat) => {
             const StatIcon = stat.icon;
             return (
-              <Card key={stat.label} className="gap-1 py-4">
-                <CardHeader className="px-4">
-                  <CardDescription>{stat.label}</CardDescription>
-                  <CardTitle className={cn("flex items-center gap-2 text-2xl tabular-nums", stat.tone)}>
-                    <StatIcon className="size-5" aria-hidden="true" />
-                    {stat.value}
-                  </CardTitle>
-                </CardHeader>
+              <Card
+                key={stat.label}
+                className={cn("gap-0 py-0 transition-colors", stat.active && "ring-2 ring-primary")}
+              >
+                <button
+                  type="button"
+                  className="rounded-xl py-4 text-left hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  aria-pressed={stat.active}
+                  onClick={stat.apply}
+                >
+                  <CardHeader className="px-4">
+                    <CardDescription>{stat.label}</CardDescription>
+                    <CardTitle className={cn("flex items-center gap-2 text-2xl tabular-nums", stat.tone)}>
+                      <StatIcon className="size-5" aria-hidden="true" />
+                      {stat.value}
+                    </CardTitle>
+                  </CardHeader>
+                </button>
               </Card>
             );
           })}
@@ -1071,6 +1213,7 @@ export default function FindingsPage() {
             variant="outline"
             size="sm"
             spacing={0}
+            className="max-w-full overflow-x-auto"
           >
             {(
               [

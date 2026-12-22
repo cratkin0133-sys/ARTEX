@@ -643,28 +643,37 @@ export default function SkillsPage() {
         return (
           <div key={node.path}>
             <div
-              className="group relative flex cursor-pointer select-none items-center gap-1 rounded py-0.5 pr-1 text-sm hover:bg-muted"
-              style={{ paddingLeft: baseIndent }}
-              onClick={() => toggleExpanded(key)}
+              className="group relative flex select-none items-center rounded text-sm hover:bg-muted focus-within:bg-muted"
             >
-              <ChevronRightIcon className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-90")} />
-              {open
-                ? <FolderOpenIcon className="size-3.5 shrink-0 text-amber-500" />
-                : <FolderIcon className="size-3.5 shrink-0 text-amber-500" />
-              }
-              <span className="min-w-0 flex-1 truncate" title={node.path}>{node.name}</span>
+              <button
+                type="button"
+                className="flex min-w-0 flex-1 items-center gap-1 rounded py-1 pr-24 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                style={{ paddingLeft: baseIndent }}
+                aria-expanded={open}
+                onClick={() => toggleExpanded(key)}
+              >
+                <ChevronRightIcon className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-90")} />
+                {open
+                  ? <FolderOpenIcon className="size-3.5 shrink-0 text-amber-500" />
+                  : <FolderIcon className="size-3.5 shrink-0 text-amber-500" />
+                }
+                <span className="min-w-0 flex-1 truncate" title={node.path}>{node.name}</span>
+              </button>
               {/* Absolute so a long name can never push the actions out of view */}
-              <span className="absolute inset-y-0 right-1 hidden items-center gap-0.5 rounded bg-muted pl-1 group-hover:flex">
-                <Button size="icon" variant="ghost" className="size-5" title={t("New file")}
-                  onClick={(e) => { e.stopPropagation(); startCreate(skill, node.path, "file"); }}>
+              <span className="absolute inset-y-0 right-1 flex items-center gap-0.5 rounded bg-muted pl-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
+                <Button size="icon" variant="ghost" className="size-7" title={t("New file")}
+                  aria-label={`${t("New file")} · ${node.name}`}
+                  onClick={() => startCreate(skill, node.path, "file")}>
                   <FilePlusIcon className="size-3 text-muted-foreground" />
                 </Button>
-                <Button size="icon" variant="ghost" className="size-5" title={t("New folder")}
-                  onClick={(e) => { e.stopPropagation(); startCreate(skill, node.path, "dir"); }}>
+                <Button size="icon" variant="ghost" className="size-7" title={t("New folder")}
+                  aria-label={`${t("New folder")} · ${node.name}`}
+                  onClick={() => startCreate(skill, node.path, "dir")}>
                   <FolderPlusIcon className="size-3 text-muted-foreground" />
                 </Button>
-                <Button size="icon" variant="ghost" className="size-5" title={t("Delete folder")}
-                  onClick={(e) => { e.stopPropagation(); setPendingDelete({ kind: "dir", skill, path: node.path }); }}>
+                <Button size="icon" variant="ghost" className="size-7" title={t("Delete folder")}
+                  aria-label={`${t("Delete folder")} · ${node.name}`}
+                  onClick={() => setPendingDelete({ kind: "dir", skill, path: node.path })}>
                   <Trash2Icon className="size-3 text-destructive" />
                 </Button>
               </span>
@@ -686,21 +695,28 @@ export default function SkillsPage() {
         <div
           key={node.path}
           className={cn(
-            "group relative flex cursor-pointer select-none items-center gap-1 rounded py-0.5 pr-1 text-sm",
+            "group relative flex select-none items-center rounded text-sm focus-within:ring-2 focus-within:ring-ring",
             isSelected ? "bg-accent text-accent-foreground" : "hover:bg-muted",
           )}
-          style={{ paddingLeft: baseIndent + 16 }}
-          onClick={() => setSelected({ skill, path: node.path })}
         >
-          <FileTextIcon className="size-3.5 shrink-0 text-muted-foreground" />
-          <span className="min-w-0 flex-1 truncate font-mono text-xs" title={node.path}>{node.name}</span>
+          <button
+            type="button"
+            className="flex min-w-0 flex-1 items-center gap-1 rounded py-1 pr-10 text-left focus-visible:outline-none"
+            style={{ paddingLeft: baseIndent + 16 }}
+            aria-current={isSelected ? "true" : undefined}
+            onClick={() => setSelected({ skill, path: node.path })}
+          >
+            <FileTextIcon className="size-3.5 shrink-0 text-muted-foreground" />
+            <span className="min-w-0 flex-1 truncate font-mono text-xs" title={node.path}>{node.name}</span>
+          </button>
           <span className={cn(
-            "absolute inset-y-0 right-1 hidden items-center rounded pl-1 group-hover:flex",
+            "absolute inset-y-0 right-1 flex items-center rounded pl-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100",
             isSelected ? "bg-accent" : "bg-muted",
           )}>
-            <Button size="icon" variant="ghost" className="size-5"
+            <Button size="icon" variant="ghost" className="size-7"
               title={t("Delete file")}
-              onClick={(e) => { e.stopPropagation(); setPendingDelete({ kind: "file", skill, path: node.path }); }}>
+              aria-label={`${t("Delete file")} · ${node.name}`}
+              onClick={() => setPendingDelete({ kind: "file", skill, path: node.path })}>
               <Trash2Icon className="size-3 text-destructive" />
             </Button>
           </span>
@@ -787,42 +803,52 @@ export default function SkillsPage() {
                     {/* skill root node */}
                     <div
                       className={cn(
-                        "group relative flex cursor-pointer select-none items-center gap-1 rounded px-2 py-1 text-sm",
+                        "group relative flex select-none items-center rounded text-sm focus-within:ring-2 focus-within:ring-ring",
                         isSkillSelected ? "bg-accent text-accent-foreground" : "hover:bg-muted",
                       )}
-                      onClick={() => {
-                        toggleExpanded(s.name);
-                        setSelected({ skill: s.name, path: null });
-                      }}
                     >
-                      <ChevronRightIcon className={cn("size-3.5 shrink-0 transition-transform", isOpen && "rotate-90")} />
-                      {isOpen
-                        ? <FolderOpenIcon className="size-3.5 shrink-0 text-blue-500" />
-                        : <FolderIcon className="size-3.5 shrink-0 text-blue-500" />
-                      }
-                      <span className="min-w-0 flex-1 truncate font-semibold" title={s.name}>{s.name}</span>
-                      {s.calls > 0 && (
-                        <span
-                          className="shrink-0 rounded bg-muted px-1 text-[10px] tabular-nums text-muted-foreground"
-                          title={t("Called {count} times · last {time}", { count: s.calls, time: fmtTime(s.last_used) })}
-                        >
-                          {s.calls}
-                        </span>
-                      )}
+                      <button
+                        type="button"
+                        className="flex min-w-0 flex-1 items-center gap-1 rounded px-2 py-1.5 pr-24 text-left focus-visible:outline-none"
+                        aria-expanded={isOpen}
+                        aria-current={isSkillSelected ? "true" : undefined}
+                        onClick={() => {
+                          toggleExpanded(s.name);
+                          setSelected({ skill: s.name, path: null });
+                        }}
+                      >
+                        <ChevronRightIcon className={cn("size-3.5 shrink-0 transition-transform", isOpen && "rotate-90")} />
+                        {isOpen
+                          ? <FolderOpenIcon className="size-3.5 shrink-0 text-blue-500" />
+                          : <FolderIcon className="size-3.5 shrink-0 text-blue-500" />
+                        }
+                        <span className="min-w-0 flex-1 truncate font-semibold" title={s.name}>{s.name}</span>
+                        {s.calls > 0 && (
+                          <span
+                            className="shrink-0 rounded bg-muted px-1 text-[10px] tabular-nums text-muted-foreground"
+                            title={t("Called {count} times · last {time}", { count: s.calls, time: fmtTime(s.last_used) })}
+                          >
+                            {s.calls}
+                          </span>
+                        )}
+                      </button>
                       <span className={cn(
-                        "absolute inset-y-0 right-1 hidden items-center gap-0.5 rounded pl-1 group-hover:flex",
+                        "absolute inset-y-0 right-1 flex items-center gap-0.5 rounded pl-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100",
                         isSkillSelected ? "bg-accent" : "bg-muted",
                       )}>
-                        <Button size="icon" variant="ghost" className="size-5" title={t("New file")}
-                          onClick={(e) => { e.stopPropagation(); startCreate(s.name, "", "file"); }}>
+                        <Button size="icon" variant="ghost" className="size-7" title={t("New file")}
+                          aria-label={`${t("New file")} · ${s.name}`}
+                          onClick={() => startCreate(s.name, "", "file")}>
                           <FilePlusIcon className="size-3 text-muted-foreground" />
                         </Button>
-                        <Button size="icon" variant="ghost" className="size-5" title={t("New folder")}
-                          onClick={(e) => { e.stopPropagation(); startCreate(s.name, "", "dir"); }}>
+                        <Button size="icon" variant="ghost" className="size-7" title={t("New folder")}
+                          aria-label={`${t("New folder")} · ${s.name}`}
+                          onClick={() => startCreate(s.name, "", "dir")}>
                           <FolderPlusIcon className="size-3 text-muted-foreground" />
                         </Button>
-                        <Button size="icon" variant="ghost" className="size-5" title={t("Delete skill")}
-                          onClick={(e) => { e.stopPropagation(); setPendingDelete({ kind: "skill", skill: s.name }); }}>
+                        <Button size="icon" variant="ghost" className="size-7" title={t("Delete skill")}
+                          aria-label={`${t("Delete skill")} · ${s.name}`}
+                          onClick={() => setPendingDelete({ kind: "skill", skill: s.name })}>
                           <Trash2Icon className="size-3 text-destructive" />
                         </Button>
                       </span>
@@ -943,8 +969,13 @@ export default function SkillsPage() {
                     ) : (
                       <div className="flex flex-wrap gap-x-4 gap-y-2">
                         {mcpOptions.map((m) => (
-                          <label key={m.id} className="flex cursor-pointer items-center gap-2 text-sm">
+                          <label
+                            key={m.id}
+                            htmlFor={`skill-detail-mcp-${m.id}`}
+                            className="flex cursor-pointer items-center gap-2 text-sm"
+                          >
                             <Checkbox
+                              id={`skill-detail-mcp-${m.id}`}
                               checked={detailMcps.includes(m.name)}
                               onCheckedChange={(on) => toggleSkillMcp(selectedSkill.name, m.name, !!on)}
                             />
@@ -959,8 +990,13 @@ export default function SkillsPage() {
                     <Label className="text-xs text-muted-foreground">{t("Visibility (granted per agent)")}</Label>
                     <div className="space-y-2">
                       {agents.map((a) => (
-                        <label key={a.key} className="flex cursor-pointer items-center gap-2 text-sm">
+                        <label
+                          key={a.key}
+                          htmlFor={`skill-detail-agent-${a.id}`}
+                          className="flex cursor-pointer items-center gap-2 text-sm"
+                        >
                           <Checkbox
+                            id={`skill-detail-agent-${a.id}`}
                             checked={(visibility[selectedSkill.name] ?? []).includes(a.id)}
                             onCheckedChange={() => toggleVisibility(selectedSkill.name, a.id, a.name)}
                           />
@@ -1102,8 +1138,13 @@ export default function SkillsPage() {
               ) : (
                 <div className="flex flex-col gap-2">
                   {mcpOptions.map((m) => (
-                    <label key={m.id} className="flex cursor-pointer items-center gap-2 text-sm">
+                    <label
+                      key={m.id}
+                      htmlFor={`skill-new-mcp-${m.id}`}
+                      className="flex cursor-pointer items-center gap-2 text-sm"
+                    >
                       <Checkbox
+                        id={`skill-new-mcp-${m.id}`}
                         checked={newMcps.includes(m.name)}
                         onCheckedChange={(on) =>
                           setNewMcps((cur) => on ? [...cur, m.name] : cur.filter((n) => n !== m.name))
@@ -1124,8 +1165,13 @@ export default function SkillsPage() {
               ) : (
                 <div className="flex flex-col gap-2">
                   {agents.map((a) => (
-                    <label key={a.key} className="flex cursor-pointer items-center gap-2 text-sm">
+                    <label
+                      key={a.key}
+                      htmlFor={`skill-new-agent-${a.id}`}
+                      className="flex cursor-pointer items-center gap-2 text-sm"
+                    >
                       <Checkbox
+                        id={`skill-new-agent-${a.id}`}
                         checked={newVisibility.includes(a.id)}
                         onCheckedChange={(on) =>
                           setNewVisibility((cur) => on ? [...cur, a.id] : cur.filter((id) => id !== a.id))

@@ -1141,7 +1141,13 @@ func (s *Server) stats(w http.ResponseWriter, r *http.Request) {
 
 	// resolve the task: explicit ?task=<id> binds to that task (so a detail view
 	// never silently follows a globally-changed active task); empty = active.
+	// task=global is the readiness seam for setup/task creation: it reports only
+	// the global provider even while another task with an explicit chain is active.
 	taskParam := r.URL.Query().Get("task")
+	if taskParam == "global" {
+		writeJSON(w, 200, out)
+		return
+	}
 	t := s.m.ResolveTask(taskParam)
 	if t == nil {
 		if taskParam != "" && taskParam != "active" {

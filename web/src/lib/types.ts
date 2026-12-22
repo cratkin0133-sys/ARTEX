@@ -1165,6 +1165,7 @@ export interface LLMProfile {
   proxy?: string;
   model: string;
   api_key_hint?: string;
+  api_key_set?: boolean;
   rate_per_second: number;
   rate_per_minute: number;
   context_window_k?: number;
